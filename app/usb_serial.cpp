@@ -24,6 +24,7 @@ extern "C" void usb_serial_control(uint8_t command, uint8_t* data, uint16_t leng
 }
 
 void USBSerial::reset() {
+    line_coding_ = {0x00, 0xC2, 0x01, 0, 0, 0, 8};
     received_length_ = 0;
     session_ = session_ + 1U;
 }

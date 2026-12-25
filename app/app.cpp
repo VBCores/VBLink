@@ -1,6 +1,7 @@
 #include "app.h"
 #include "config.hpp"
 #include "fdcan.h"
+#include "motor_commands.hpp"
 #include "tim.h"
 #include "usart.h"
 #include "usb_serial.h"
@@ -51,14 +52,29 @@ micros micros_64() {
     return tick * 1000U + counter;
 }
 
-void process_command(VBLinkConfigManager& config, uint8_t running_node_id,
+void process_command(VBLinkConfigManager& config, CyphalInterface& cyphal, uint8_t running_node_id,
                      std::string_view command, bool overflow) {
+    const auto first_word = command.substr(0, command.find_first_of(" \t|"));
+    if (!overflow && (first_word == "MIT" || first_word == "SERVO")) {
+        static voltbro_foc_group_command_1_0 group{};
+        static CanardTransferID transfer_id = 0;
+        if (!parse_motor_group(command, group)) {
+            usb_serial.write("ERROR invalid motor command\r\n");
+        } else if (!running_node_id) {
+            usb_serial.write("ERROR set node_id and APPLY\r\n");
+        } else {
+            cyphal.send_msg(&group, GROUP_COMMAND_PORT, &transfer_id, 100'000);
+            usb_serial.write("OK\r\n");
+        }
+        return;
+    }
+
     auto& base = config.get_config().base;
     const char* reply = "ERROR unknown command\r\n";
     char response[USBSerial::response_capacity];
     char* output = response;
     int size = 0;
-    if (overflow) {
+    if (overflow || command.size() > 64) {
         reply = "ERROR command too long\r\n";
     } else if (command == "INFO") {
         size = std::snprintf(output, sizeof(response),
@@ -70,7 +86,8 @@ void process_command(VBLinkConfigManager& config, uint8_t running_node_id,
     } else if (command == "HELP") {
         reply = "INFO HELP CONFIG EXIT RESET SAVE APPLY\r\n"
                 "name node_id nominal_baud data_baud serial_baud\r\n"
-                "<parameter>:? to read; CONFIG then <parameter>:<value> to edit\r\n";
+                "<parameter>:? to read; CONFIG then <parameter>:<value> to edit\r\n"
+                "MIT <id> <pos> <vel> <torq> <kp> <kd> | SERVO <id> <type> <value> [idx]\r\n";
     } else if (command == "CONFIG") {
         config.begin();
         reply = "CONFIG OK\r\n";
@@ -203,7 +220,11 @@ extern "C" void app() {
     HAL_IMPORTANT(HAL_FDCAN_EnableTxDelayCompensation(&hfdcan1))
     HAL_IMPORTANT(HAL_FDCAN_Start(&hfdcan1))
 
-    constexpr size_t queue_size = 8;
+    // A group of 64 MIT commands takes 24 CAN FD frames. Leave arena space for
+    // full-size frame allocations and the heartbeat.
+    constexpr size_t queue_size = 40;
+    static_assert((voltbro_foc_group_command_1_0_SERIALIZATION_BUFFER_SIZE_BYTES_ + 2U + 62U) / 63U
+                  < queue_size);
     alignas(std::max_align_t) static std::byte cyphal_storage[
         sizeof(CyphalInterface) + sizeof(G4CAN) + sizeof(O1Allocator)];
     alignas(O1HEAP_ALIGNMENT) static std::byte queue_storage[
@@ -241,13 +262,14 @@ extern "C" void app() {
                 HAL_Delay(25);
                 HAL_NVIC_SystemReset();
             }
-        } else {
+        } else if (!cyphal->has_unsent_frames()) {
+            // Let CDC apply backpressure until the CAN queue can hold a whole group.
             std::string_view command;
             const auto input = usb_serial.poll(command);
             if (input == USBSerial::Input::session_changed) {
                 config.discard();
             } else if (input != USBSerial::Input::none) {
-                process_command(config, running_node_id, command,
+                process_command(config, *cyphal, running_node_id, command,
                                 input == USBSerial::Input::overflow);
             }
         }

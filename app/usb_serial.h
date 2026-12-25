@@ -39,11 +39,11 @@ private:
     std::array<uint8_t, 64> packet_{};
     size_t cursor_ = 0;
     size_t end_ = 0;
-    std::array<char, 64> line_{};
+    std::array<char, 8192> line_{};
     size_t used_ = 0;
     bool overflow_ = false;
     std::array<uint8_t, response_capacity> response_{};
-    std::array<uint8_t, 7> line_coding_{0x00, 0xC2, 0x01, 0, 0, 0, 8};
+    std::array<uint8_t, 7> line_coding_{};
 };
 
 extern USBSerial usb_serial;

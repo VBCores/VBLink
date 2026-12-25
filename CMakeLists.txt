@@ -10,7 +10,7 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 # Keep debug information and fit the executable into bank 1 in dual-bank mode.
-add_compile_options($<$<CONFIG:Debug>:-Og>)
+add_compile_options($<$<CONFIG:Debug>:-Os>)
 
 add_executable(${CMAKE_PROJECT_NAME})
 add_subdirectory(cmake/stm32cubemx)
